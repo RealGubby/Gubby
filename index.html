@@ -37,47 +37,9 @@
     canvas:active {
       cursor: grabbing;
     }
-
-    .hud {
-      position: fixed;
-      top: 16px;
-      left: 16px;
-      display: flex;
-      gap: 8px;
-      z-index: 10;
-    }
-
-    button {
-      background: #141414;
-      color: #d4d4d4;
-      border: 1px solid #2e2e2e;
-      padding: 8px 12px;
-      font-family: inherit;
-      font-size: 12px;
-      letter-spacing: 0.04em;
-      cursor: pointer;
-      transition: background 0.15s, border-color 0.15s, color 0.15s;
-    }
-
-    button:hover {
-      background: #222222;
-      border-color: #666666;
-      color: #ffffff;
-    }
-
-    button.active {
-      background: #ffffff;
-      color: #090909;
-      border-color: #ffffff;
-    }
   </style>
 </head>
 <body>
-  <div class="hud">
-    <button id="resetBtn">RESET</button>
-    <button id="gravityBtn">ZERO-G: OFF</button>
-    <button id="spinBtn">IMPULSE</button>
-  </div>
   <canvas id="world"></canvas>
 
   <script>
@@ -86,20 +48,16 @@
     const canvas = document.getElementById("world");
     const ctx = canvas.getContext("2d");
 
-    const resetBtn = document.getElementById("resetBtn");
-    const gravityBtn = document.getElementById("gravityBtn");
-    const spinBtn = document.getElementById("spinBtn");
-
     let width = window.innerWidth;
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    // Initialize Matter.js engine
+    // Initialize Matter.js engine with stronger gravity for heavy feel
     const engine = Engine.create({
-      positionIterations: 10,
-      velocityIterations: 10
+      positionIterations: 12,
+      velocityIterations: 12
     });
-    engine.gravity.y = 1.1;
+    engine.gravity.y = 1.9;
 
     // Mouse & touch spring constraint
     const mouse = Mouse.create(canvas);
@@ -115,7 +73,7 @@
     }
     resizeCanvas();
 
-    // Prevent mobile pull-to-refresh / page scrolling while dragging
+    // Prevent mobile pull-to-refresh and scrolling while dragging
     canvas.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
     canvas.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
 
@@ -129,8 +87,8 @@
       }
       const options = {
         isStatic: true,
-        restitution: 0.75,
-        friction: 0.4
+        restitution: 0.35,
+        friction: 0.7
       };
       walls = [
         Bodies.rectangle(width / 2, -wallThickness / 2, width + wallThickness * 2, wallThickness, options),
@@ -142,7 +100,7 @@
     }
     createWalls();
 
-    // Image loading & rigid body creation
+    // Image loading & heavy rigid body creation
     const img = new Image();
     let imageLoaded = false;
     let imageError = false;
@@ -159,14 +117,15 @@
       bodyHeight = customH;
 
       imageBody = Bodies.rectangle(width / 2, height / 3, bodyWidth, bodyHeight, {
-        restitution: 0.65,
-        friction: 0.25,
-        frictionAir: 0.008,
-        density: 0.002,
+        restitution: 0.32,
+        friction: 0.65,
+        frictionStatic: 0.8,
+        frictionAir: 0.005,
+        density: 0.035,
         chamfer: { radius: 4 }
       });
 
-      Body.setAngularVelocity(imageBody, (Math.random() - 0.5) * 0.08);
+      Body.setAngularVelocity(imageBody, (Math.random() - 0.5) * 0.04);
       World.add(engine.world, imageBody);
     }
 
@@ -194,21 +153,22 @@
 
     img.src = "image.jpg";
 
+    // Tuned spring stiffness so pulling feels weighty with realistic inertia
     const mouseConstraint = MouseConstraint.create(engine, {
       mouse: mouse,
       constraint: {
-        stiffness: 0.16,
-        damping: 0.08,
-        angularStiffness: 0.05,
+        stiffness: 0.065,
+        damping: 0.14,
+        angularStiffness: 0.04,
         render: { visible: false }
       }
     });
     World.add(engine.world, mouseConstraint);
 
-    // Prevent velocity spikes when throwing very fast
+    // Clamp extreme velocities
     Events.on(engine, "beforeUpdate", () => {
       if (!imageBody) return;
-      const maxSpeed = 48;
+      const maxSpeed = 42;
       const vel = imageBody.velocity;
       const speed = Math.hypot(vel.x, vel.y);
       if (speed > maxSpeed) {
@@ -228,50 +188,6 @@
       }
     });
 
-    // HUD Controls
-    let zeroGravity = false;
-
-    resetBtn.addEventListener("click", () => {
-      if (!imageBody) return;
-      Body.setPosition(imageBody, { x: width / 2, y: height / 3 });
-      Body.setVelocity(imageBody, { x: 0, y: 0 });
-      Body.setAngle(imageBody, 0);
-      Body.setAngularVelocity(imageBody, 0);
-    });
-
-    gravityBtn.addEventListener("click", () => {
-      zeroGravity = !zeroGravity;
-      engine.gravity.y = zeroGravity ? 0 : 1.1;
-      gravityBtn.textContent = zeroGravity ? "ZERO-G: ON" : "ZERO-G: OFF";
-      gravityBtn.classList.toggle("active", zeroGravity);
-    });
-
-    spinBtn.addEventListener("click", () => {
-      if (!imageBody) return;
-      Body.setVelocity(imageBody, {
-        x: (Math.random() - 0.5) * 24,
-        y: -14 - Math.random() * 8
-      });
-      Body.setAngularVelocity(imageBody, (Math.random() > 0.5 ? 1 : -1) * (0.25 + Math.random() * 0.25));
-    });
-
-    // Subtle background grid
-    function drawGrid() {
-      const step = 48;
-      ctx.strokeStyle = "#121212";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let x = 0; x < width; x += step) {
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, height);
-      }
-      for (let y = 0; y < height; y += step) {
-        ctx.moveTo(0, y);
-        ctx.lineTo(width, y);
-      }
-      ctx.stroke();
-    }
-
     // Main render loop
     let lastTime = performance.now();
 
@@ -283,7 +199,6 @@
 
       ctx.fillStyle = "#090909";
       ctx.fillRect(0, 0, width, height);
-      drawGrid();
 
       if (imageBody) {
         const { x, y } = imageBody.position;
@@ -295,8 +210,8 @@
         ctx.rotate(angle);
 
         // Drop shadow
-        ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
-        ctx.fillRect(-bodyWidth / 2 + 8, -bodyHeight / 2 + 10, bodyWidth, bodyHeight);
+        ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+        ctx.fillRect(-bodyWidth / 2 + 10, -bodyHeight / 2 + 12, bodyWidth, bodyHeight);
 
         if (imageLoaded) {
           ctx.drawImage(img, -bodyWidth / 2, -bodyHeight / 2, bodyWidth, bodyHeight);
@@ -310,21 +225,16 @@
           ctx.fillText(imageError ? "image.jpg NOT FOUND" : "LOADING image.jpg...", 0, 0);
         }
 
-        // Crisp border highlight when grabbed
-        ctx.strokeStyle = isGrabbed ? "#ffffff" : "#2b2b2b";
-        ctx.lineWidth = isGrabbed ? 1.5 : 1;
-        ctx.strokeRect(-bodyWidth / 2, -bodyHeight / 2, bodyWidth, bodyHeight);
-
         ctx.restore();
 
-        // Draw spring tether line when dragging
+        // Draw subtle tether line when dragging
         if (isGrabbed && mouseConstraint.constraint.pointB) {
           const anchorOffset = mouseConstraint.constraint.pointB;
           const worldAnchorX = x + anchorOffset.x;
           const worldAnchorY = y + anchorOffset.y;
           const cursor = mouse.position;
 
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
           ctx.lineWidth = 1;
           ctx.setLineDash([4, 4]);
           ctx.beginPath();
@@ -333,9 +243,9 @@
           ctx.stroke();
           ctx.setLineDash([]);
 
-          ctx.fillStyle = "#ffffff";
+          ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
           ctx.beginPath();
-          ctx.arc(worldAnchorX, worldAnchorY, 3.5, 0, Math.PI * 2);
+          ctx.arc(worldAnchorX, worldAnchorY, 3, 0, Math.PI * 2);
           ctx.fill();
         }
       }
