@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Physics Image Sandbox</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.20.0/matter.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #090909;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color: #e5e5e5;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+
+    .hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      display: flex;
+      gap: 8px;
+      z-index: 10;
+    }
+
+    button {
+      background: #141414;
+      color: #d4d4d4;
+      border: 1px solid #2e2e2e;
+      padding: 7px 12px;
+      font-family: inherit;
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+
+    button:hover {
+      background: #222222;
+      border-color: #666666;
+      color: #ffffff;
+    }
+
+    button.active {
+      background: #ffffff;
+      color: #090909;
+      border-color: #ffffff;
+    }
+
+    .hint {
+      position: fixed;
+      bottom: 16px;
+      left: 16px;
+      font-size: 11px;
+      color: #666666;
+      pointer-events: none;
+      letter-spacing: 0.03em;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <button id="resetBtn">RESET</button>
+    <button id="gravityBtn">ZERO-G: OFF</button>
+    <button id="spinBtn">IMPULSE</button>
+  </div>
+  <div class="hint">GRAB EDGE TO ROTATE &bull; DRAG &amp; RELEASE TO THROW</div>
+  <canvas id="world"></canvas>
+
+  <script>
+    const { Engine, World, Bodies, Body, Mouse, MouseConstraint, Composite, Events } = Matter;
+
+    const canvas = document.getElementById("world");
+    const ctx = canvas.getContext("2d");
+
+    const resetBtn = document.getElementById("resetBtn");
+    const gravityBtn = document.getElementById("gravityBtn");
+    const spinBtn = document.getElementById("spinBtn");
+
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    function resizeCanvas() {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resizeCanvas();
+
+    // Initialize Matter.js engine
+    const engine = Engine.create({
+      positionIterations: 10,
+      velocityIterations: 10
+    });
+    engine.gravity.y = 1.1;
+
+    // Boundary walls
+    const wallThickness = 200;
+    let walls = [];
+
+    function createWalls() {
+      if (walls.length) {
+        World.remove(engine.world, walls);
+      }
+      const options = {
+        isStatic: true,
+        restitution: 0.75,
+        friction: 0.4
+      };
+      walls = [
+        Bodies.rectangle(width / 2, -wallThickness / 2, width + wallThickness * 2, wallThickness, options),
+        Bodies.rectangle(width / 2, height + wallThickness / 2, width + wallThickness * 2, wallThickness, options),
+        Bodies.rectangle(-wallThickness / 2, height / 2, wallThickness, height + wallThickness * 2, options),
+        Bodies.rectangle(width + wallThickness / 2, height / 2, wallThickness, height + wallThickness * 2, options)
+      ];
+      World.add(engine.world, walls);
+    }
+    createWalls();
+
+    // Image loading & rigid body creation
+    const img = new Image();
+    let imageLoaded = false;
+    let imageError = false;
+    let imageBody = null;
+    let bodyWidth = 260;
+    let bodyHeight = 260;
+
+    function spawnImageBody(customW, customH) {
+      if (imageBody) {
+        World.remove(engine.world, imageBody);
+      }
+
+      bodyWidth = customW;
+      bodyHeight = customH;
+
+      imageBody = Bodies.rectangle(width / 2, height / 3, bodyWidth, bodyHeight, {
+        restitution: 0.65,
+        friction: 0.25,
+        frictionAir: 0.008,
+        density: 0.002,
+        chamfer: { radius: 4 }
+      });
+
+      // Slight initial angular velocity for natural feel
+      Body.setAngularVelocity(imageBody, (Math.random() - 0.5) * 0.08);
+      World.add(engine.world, imageBody);
+    }
+
+    img.onload = () => {
+      imageLoaded = true;
+      const maxDim = Math.min(width, height) * 0.36;
+      const clampedMax = Math.max(150, Math.min(maxDim, 340));
+      const ratio = img.naturalWidth / img.naturalHeight;
+
+      let w, h;
+      if (ratio >= 1) {
+        w = clampedMax;
+        h = clampedMax / ratio;
+      } else {
+        h = clampedMax;
+        w = clampedMax * ratio;
+      }
+      spawnImageBody(w, h);
+    };
+
+    img.onerror = () => {
+      imageError = true;
+      spawnImageBody(260, 180);
+    };
+
+    img.src = "image.jpg";
+
+    // Mouse & touch spring constraint (enables grabbing + torque rotation)
+    const mouse = Mouse.create(canvas);
+    mouse.pixelRatio = 1;
+
+    const mouseConstraint = MouseConstraint.create(engine, {
+      mouse: mouse,
+      constraint: {
+        stiffness: 0.14,
+        damping: 0.08,
+        angularStiffness: 0.05,
+        render: { visible: false }
+      }
+    });
+    World.add(engine.world, mouseConstraint);
+
+    // Prevent velocity spikes when throwing very fast
+    Events.on(engine, "beforeUpdate", () => {
+      if (!imageBody) return;
+      const maxSpeed = 48;
+      const vel = imageBody.velocity;
+      const speed = Math.hypot(vel.x, vel.y);
+      if (speed > maxSpeed) {
+        const scale = maxSpeed / speed;
+        Body.setVelocity(imageBody, { x: vel.x * scale, y: vel.y * scale });
+      }
+    });
+
+    // Window resize handler
+    window.addEventListener("resize", () => {
+      resizeCanvas();
+      createWalls();
+      if (imageBody) {
+        const clampedX = Math.max(bodyWidth / 2, Math.min(width - bodyWidth / 2, imageBody.position.x));
+        const clampedY = Math.max(bodyHeight / 2, Math.min(height - bodyHeight / 2, imageBody.position.y));
+        Body.setPosition(imageBody, { x: clampedX, y: clampedY });
+      }
+    });
+
+    // HUD Controls
+    let zeroGravity = false;
+
+    resetBtn.addEventListener("click", () => {
+      if (!imageBody) return;
+      Body.setPosition(imageBody, { x: width / 2, y: height / 3 });
+      Body.setVelocity(imageBody, { x: 0, y: 0 });
+      Body.setAngle(imageBody, 0);
+      Body.setAngularVelocity(imageBody, 0);
+    });
+
+    gravityBtn.addEventListener("click", () => {
+      zeroGravity = !zeroGravity;
+      engine.gravity.y = zeroGravity ? 0 : 1.1;
+      gravityBtn.textContent = zeroGravity ? "ZERO-G: ON" : "ZERO-G: OFF";
+      gravityBtn.classList.toggle("active", zeroGravity);
+    });
+
+    spinBtn.addEventListener("click", () => {
+      if (!imageBody) return;
+      Body.setVelocity(imageBody, {
+        x: (Math.random() - 0.5) * 24,
+        y: -14 - Math.random() * 8
+      });
+      Body.setAngularVelocity(imageBody, (Math.random() > 0.5 ? 1 : -1) * (0.25 + Math.random() * 0.25));
+    });
+
+    // Subtle background grid
+    function drawGrid() {
+      const step = 48;
+      ctx.strokeStyle = "#121212";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = 0; x < width; x += step) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+      }
+      for (let y = 0; y < height; y += step) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+      }
+      ctx.stroke();
+    }
+
+    // Main render loop
+    let lastTime = performance.now();
+
+    function render(now) {
+      const delta = Math.min(now - lastTime, 32);
+      lastTime = now;
+
+      Engine.update(engine, delta);
+
+      ctx.fillStyle = "#090909";
+      ctx.fillRect(0, 0, width, height);
+      drawGrid();
+
+      if (imageBody) {
+        const { x, y } = imageBody.position;
+        const angle = imageBody.angle;
+        const isGrabbed = mouseConstraint.body === imageBody;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+
+        // Drop shadow
+        ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+        ctx.fillRect(-bodyWidth / 2 + 8, -bodyHeight / 2 + 10, bodyWidth, bodyHeight);
+
+        if (imageLoaded) {
+          ctx.drawImage(img, -bodyWidth / 2, -bodyHeight / 2, bodyWidth, bodyHeight);
+        } else {
+          ctx.fillStyle = "#161616";
+          ctx.fillRect(-bodyWidth / 2, -bodyHeight / 2, bodyWidth, bodyHeight);
+          ctx.fillStyle = "#888888";
+          ctx.font = "12px monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(imageError ? "image.jpg NOT FOUND" : "LOADING image.jpg...", 0, 0);
+        }
+
+        // Crisp border highlight when grabbed
+        ctx.strokeStyle = isGrabbed ? "#ffffff" : "#2b2b2b";
+        ctx.lineWidth = isGrabbed ? 1.5 : 1;
+        ctx.strokeRect(-bodyWidth / 2, -bodyHeight / 2, bodyWidth, bodyHeight);
+
+        ctx.restore();
+
+        // Draw spring tether line when dragging
+        if (isGrabbed && mouseConstraint.constraint.pointB) {
+          const anchorOffset = mouseConstraint.constraint.pointB;
+          const worldAnchorX = x + anchorOffset.x;
+          const worldAnchorY = y + anchorOffset.y;
+          const cursor = mouse.position;
+
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(worldAnchorX, worldAnchorY);
+          ctx.lineTo(cursor.x, cursor.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(worldAnchorX, worldAnchorY, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
